@@ -11,6 +11,14 @@
             </el-button>
             <el-button 
               v-if="examRecord && examRecord.status !== 'reported'"
+              type="success" 
+              @click="handleAddItems"
+            >
+              <el-icon><Plus /></el-icon>
+              添加检查项目
+            </el-button>
+            <el-button 
+              v-if="examRecord && examRecord.status !== 'reported'"
               type="primary" 
               @click="handleStartExam"
               :disabled="examRecord?.status === 'in_progress'"
@@ -154,6 +162,61 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <!-- 添加检查项目对话框 -->
+    <el-dialog
+      v-model="addItemsDialogVisible"
+      title="添加检查项目"
+      width="800px"
+    >
+      <div class="search-bar">
+        <el-input
+          v-model="itemSearchKeyword"
+          placeholder="搜索检查项目名称"
+          clearable
+          style="width: 300px; margin-right: 10px;"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input>
+        <el-button type="primary" @click="searchExamItems">搜索</el-button>
+      </div>
+      
+      <el-table
+        :data="filteredExamItems"
+        style="width: 100%; margin-top: 20px;"
+        @selection-change="handleItemSelectionChange"
+      >
+        <el-table-column type="selection" width="50" />
+        <el-table-column prop="name" label="项目名称" width="200" />
+        <el-table-column prop="code" label="项目编码" width="120" />
+        <el-table-column prop="department_name" label="所属科室" width="120" />
+        <el-table-column prop="unit" label="单位" width="100" />
+        <el-table-column prop="reference_range_display" label="参考范围" min-width="200" />
+      </el-table>
+      
+      <div v-if="availableExamItems.length === 0" style="text-align: center; padding: 40px; color: #909399;">
+        所有检查项目都已添加
+      </div>
+      
+      <template #footer>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span>已选择 {{ selectedItemIds.length }} 项</span>
+          <div>
+            <el-button @click="addItemsDialogVisible = false">取消</el-button>
+            <el-button 
+              type="primary" 
+              :disabled="selectedItemIds.length === 0"
+              :loading="addingItems"
+              @click="handleAddSelectedItems"
+            >
+              添加选中项目
+            </el-button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -161,7 +224,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getExamRecord, updateExamResult, updateExamStatus } from '@/api/exams'
+import { getExamRecord, updateExamResult, updateExamStatus, getExamItems, addItemsToRecord } from '@/api/exams'
 import { generateReport } from '@/api/reports'
 
 const route = useRoute()
@@ -173,6 +236,13 @@ const activeTab = ref('')
 const loading = ref(false)
 
 const results = ref([])
+
+// 添加检查项目相关的变量
+const addItemsDialogVisible = ref(false)
+const allExamItems = ref([])
+const itemSearchKeyword = ref('')
+const selectedItemIds = ref([])
+const addingItems = ref(false)
 
 const groupedResults = computed(() => {
   const groups = {}
@@ -195,8 +265,27 @@ const abnormalResults = computed(() => {
   return results.value.filter(r => r.is_abnormal)
 })
 
+// 计算可用的检查项目（排除已添加的）
+const availableExamItems = computed(() => {
+  const existingItemIds = results.value.map(r => r.exam_item_id)
+  return allExamItems.value.filter(item => !existingItemIds.includes(item.id))
+})
+
+// 过滤后的检查项目（搜索过滤）
+const filteredExamItems = computed(() => {
+  if (!itemSearchKeyword.value) {
+    return availableExamItems.value
+  }
+  const keyword = itemSearchKeyword.value.toLowerCase()
+  return availableExamItems.value.filter(item => 
+    item.name.toLowerCase().includes(keyword) || 
+    item.code.toLowerCase().includes(keyword)
+  )
+})
+
 onMounted(() => {
   loadExamRecord()
+  loadAllExamItems()
 })
 
 async function loadExamRecord() {
@@ -212,8 +301,55 @@ async function loadExamRecord() {
   }
 }
 
+async function loadAllExamItems() {
+  try {
+    const items = await getExamItems()
+    // 为每个项目添加参考范围显示
+    allExamItems.value = items.map(item => ({
+      ...item,
+      department_name: item.department?.name || '未知科室',
+      reference_range_display: item.reference_range || '-'
+    }))
+  } catch (error) {
+    console.error('加载检查项目失败:', error)
+  }
+}
+
 function goBack() {
   router.back()
+}
+
+function handleAddItems() {
+  itemSearchKeyword.value = ''
+  selectedItemIds.value = []
+  addItemsDialogVisible.value = true
+}
+
+function searchExamItems() {
+  // 搜索逻辑已在computed中处理
+}
+
+function handleItemSelectionChange(selection) {
+  selectedItemIds.value = selection.map(item => item.id)
+}
+
+async function handleAddSelectedItems() {
+  if (selectedItemIds.value.length === 0) {
+    ElMessage.warning('请选择要添加的检查项目')
+    return
+  }
+  
+  addingItems.value = true
+  try {
+    const result = await addItemsToRecord(recordId.value, selectedItemIds.value)
+    ElMessage.success(result.message || '添加成功')
+    addItemsDialogVisible.value = false
+    loadExamRecord()
+  } catch (error) {
+    ElMessage.error('添加失败')
+  } finally {
+    addingItems.value = false
+  }
 }
 
 async function handleStartExam() {

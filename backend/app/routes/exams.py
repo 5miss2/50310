@@ -280,3 +280,45 @@ def get_exam_item(item_id):
         return jsonify({'error': '检查项目不存在'}), 404
     
     return jsonify(item.to_dict()), 200
+
+@exams.route('/records/<int:record_id>/add-items', methods=['POST'])
+@jwt_required()
+def add_items_to_record(record_id):
+    record = ExamRecord.query.get(record_id)
+    
+    if not record:
+        return jsonify({'error': '体检记录不存在'}), 404
+    
+    if record.status == 'reported':
+        return jsonify({'error': '该体检记录已生成报告，无法添加检查项目'}), 400
+    
+    data = request.get_json()
+    
+    if not data or not data.get('item_ids'):
+        return jsonify({'error': '请提供要添加的检查项目ID列表'}), 400
+    
+    added_count = 0
+    for item_id in data.get('item_ids'):
+        exam_item = ExamItem.query.get(item_id)
+        if exam_item:
+            existing_result = ExamResult.query.filter_by(
+                exam_record_id=record_id,
+                exam_item_id=item_id
+            ).first()
+            
+            if not existing_result:
+                result = ExamResult(
+                    exam_record_id=record_id,
+                    exam_item_id=item_id,
+                    unit=exam_item.unit,
+                    status='pending'
+                )
+                db.session.add(result)
+                added_count += 1
+    
+    db.session.commit()
+    
+    return jsonify({
+        'message': f'成功添加 {added_count} 个检查项目',
+        'added_count': added_count
+    }), 200

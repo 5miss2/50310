@@ -31,3 +31,7 @@ export function getExamItems(params = {}) {
 export function getExamItem(id) {
   return api.get(`/exams/items/${id}`)
 }
+
+export function addItemsToRecord(recordId, itemIds) {
+  return api.post(`/exams/records/${recordId}/add-items`, { item_ids: itemIds })
+}
